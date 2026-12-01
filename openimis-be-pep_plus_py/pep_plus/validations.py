@@ -392,6 +392,11 @@ def validate_modulo_educacional(data):
 
     # Validar aproveitamento_primeiro_trimestre se fornecido
     aproveitamento_valido = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '+10']
+    aproveitamento_map = {f'A_{i}': str(i) for i in range(11)}
+    aproveitamento_map['_10'] = '+10'
+    if data.get('aproveitamento_primeiro_trimestre') in aproveitamento_map:
+        data['aproveitamento_primeiro_trimestre'] = aproveitamento_map[data['aproveitamento_primeiro_trimestre']]
+
     if data.get('aproveitamento_primeiro_trimestre') and data['aproveitamento_primeiro_trimestre'] not in aproveitamento_valido:
         errors.append({
             'field': 'aproveitamento_primeiro_trimestre',
@@ -399,6 +404,10 @@ def validate_modulo_educacional(data):
         })
 
     # Validar faixa_de_faltas se fornecido
+    faixa_map = {'low': '1-3', 'LOW': '1-3', 'medium': '4-6', 'MEDIUM': '4-6', 'high': '7-10', 'HIGH': '7-10'}
+    if data.get('faixa_de_faltas') in faixa_map:
+        data['faixa_de_faltas'] = faixa_map[data['faixa_de_faltas']]
+
     faixa_faltas_valido = ['1-3', '4-6', '7-10', '+10']
     if data.get('faixa_de_faltas') and data['faixa_de_faltas'] not in faixa_faltas_valido:
         errors.append({
