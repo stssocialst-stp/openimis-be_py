@@ -404,11 +404,12 @@ def validate_modulo_educacional(data):
         })
 
     # Validar faixa_de_faltas se fornecido
-    faixa_map = {'low': '1-3', 'LOW': '1-3', 'medium': '4-6', 'MEDIUM': '4-6', 'high': '7-10', 'HIGH': '7-10'}
-    if data.get('faixa_de_faltas') in faixa_map:
-        data['faixa_de_faltas'] = faixa_map[data['faixa_de_faltas']]
+    # O modelo guarda low/medium/high (FaixaDeFaltasEnum); aceita também o nome do enum em maiúsculas
+    if isinstance(data.get('faixa_de_faltas'), str):
+        data['faixa_de_faltas'] = data['faixa_de_faltas'].lower()
 
-    faixa_faltas_valido = ['1-3', '4-6', '7-10', '+10']
+    from .models import ModuloEducacional
+    faixa_faltas_valido = [value for value, _ in ModuloEducacional.FAIXA_FALTAS_CHOICES]
     if data.get('faixa_de_faltas') and data['faixa_de_faltas'] not in faixa_faltas_valido:
         errors.append({
             'field': 'faixa_de_faltas',
