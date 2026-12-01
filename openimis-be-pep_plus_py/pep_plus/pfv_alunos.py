@@ -84,6 +84,15 @@ def normalize_key(value):
     return re.sub(r'[^A-Z0-9]', '', normalize_name(value))
 
 
+MISSING_LAST_NAME = '-'  # apelido de quem tem nome de uma só palavra no CSU (import_csu_2026)
+
+
+def person_name_key(first_name, last_name):
+    """Nome de um Individual para comparação, sem o apelido provisório '-'."""
+    last_name = '' if (last_name or '').strip() == MISSING_LAST_NAME else last_name
+    return normalize_name(f"{first_name or ''} {last_name or ''}")
+
+
 def clean_text(value):
     """Texto para gravar: sem espaços repetidos nas pontas ou no meio."""
     if value is None:

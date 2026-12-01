@@ -303,7 +303,7 @@ class Command(BaseCommand):
                 csu = json_ext.get('csu2026') or {}
                 members[str(json_ext.get('agregado_id')).strip().upper()].append(pfv.Candidate(
                     id=individual_id,
-                    name_key=pfv.normalize_name(f'{first_name or ""} {last_name or ""}'),
+                    name_key=pfv.person_name_key(first_name, last_name),
                     sex=pfv.sex_code(json_ext.get('sexo')),
                     age=pfv.to_int((csu.get('respostas') or {}).get('idade')),
                     member_key=csu.get('member_key') or '',

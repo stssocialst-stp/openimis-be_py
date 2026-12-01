@@ -90,6 +90,11 @@ class PfvMemberMatchTest(SimpleTestCase):
         self.assertEqual(pfv.match_member(_row(name='Ána  Costa'), members)[0].id, 1)
         self.assertEqual(pfv.match_member(_row(name='Ana Silva'), members), (None, 'não encontrado no agregado'))
 
+    def test_single_word_name(self):
+        self.assertEqual(pfv.person_name_key('Ronaldo', '-'), 'RONALDO')
+        member = pfv.Candidate(1, pfv.person_name_key('Ronaldo', '-'), 'M', 3)
+        self.assertEqual(pfv.match_member(_row(name='Ronaldo', sex='M', age=3), [member])[0].id, 1)
+
     def test_repeated_name_uses_sex_and_age(self):
         members = [pfv.Candidate(1, 'ANA COSTA', 'F', 10), pfv.Candidate(2, 'ANA COSTA', 'F', 3)]
         self.assertEqual(pfv.match_member(_row(age=3), members)[0].id, 2)
