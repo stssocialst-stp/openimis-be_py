@@ -214,10 +214,52 @@ class ClasseService(BaseService):
                 raise ValidationError([{'message': f'Disciplina with id {disc_id} not found'}])
 
     @classmethod
+    def _pop_disciplinas_limites(cls, data):
+        """
+        Lê o input 'disciplinas' ([{disciplina_id, quantidade_faltas_aceitaveis}]) e valida-o.
+        Devolve [(disciplina, limite)] ou None se não foi enviado.
+        """
+        items = data.pop('disciplinas', None)
+        if items is None:
+            return None
+        if data.get('disciplinas_ids') is not None:
+            raise ValidationError([{'message': 'Use disciplinas ou disciplinasIds, não ambos'}])
+        from .utils import decode_id
+        errors, result, vistos = [], [], set()
+        for item in items:
+            raw_id = item.get('disciplina_id')
+            try:
+                disciplina = Disciplina.objects.get(id=int(decode_id(raw_id)), validity_to__isnull=True)
+            except (Disciplina.DoesNotExist, TypeError, ValueError):
+                errors.append({'message': f'Disciplina {raw_id} não encontrada'})
+                continue
+            limite = item.get('quantidade_faltas_aceitaveis')
+            if limite is not None and limite < 0:
+                errors.append({'message': f'{disciplina.nome}: o número máximo de faltas não pode ser negativo'})
+            if disciplina.id in vistos:
+                errors.append({'message': f'{disciplina.nome} repetida'})
+            vistos.add(disciplina.id)
+            result.append((disciplina, limite))
+        if errors:
+            raise ValidationError(errors)
+        return result
+
+    @classmethod
+    def _sync_disciplinas_limites(cls, classe, disciplinas):
+        """Substitui as disciplinas da classe, com o limite de faltas próprio desta classe."""
+        if disciplinas is None:
+            return
+        ClasseDisciplina.objects.filter(classe=classe).delete()
+        for disciplina, limite in disciplinas:
+            ClasseDisciplina.objects.create(classe=classe, disciplina=disciplina,
+                                            quantidade_faltas_aceitaveis=limite)
+
+    @classmethod
     def create(cls, data, user):
         if not user.has_perms(PepPlusConfig.gql_mutation_manage_escola_perms):
             raise PermissionDenied("User does not have permission to create Classe records")
 
+        disciplinas = cls._pop_disciplinas_limites(data)
         disciplinas_ids = data.pop('disciplinas_ids', None)
 
         with transaction.atomic():
@@ -231,6 +273,7 @@ class ClasseService(BaseService):
             classe.audit_user_id = user.id_for_audit
             classe.save()
             cls._sync_disciplinas(classe, disciplinas_ids)
+            cls._sync_disciplinas_limites(classe, disciplinas)
             return classe
 
     @classmethod
@@ -243,6 +286,7 @@ class ClasseService(BaseService):
         if not user.has_perms(PepPlusConfig.gql_mutation_manage_escola_perms):
             raise PermissionDenied("User does not have permission to update Classe records")
 
+        disciplinas = cls._pop_disciplinas_limites(data)
         disciplinas_ids = data.pop('disciplinas_ids', None)
 
         with transaction.atomic():
@@ -259,6 +303,7 @@ class ClasseService(BaseService):
             classe.audit_user_id = user.id_for_audit
             classe.save()
             cls._sync_disciplinas(classe, disciplinas_ids)
+            cls._sync_disciplinas_limites(classe, disciplinas)
             return classe
 
     @classmethod
@@ -431,6 +476,79 @@ class ModuloEducacionalService(BaseService):
             except Disciplina.DoesNotExist:
                 raise ValidationError([{'message': f'Disciplina with id {disc_id} not found'}])
 
+    TRIMESTRES = (1, 2, 3)
+
+    @staticmethod
+    def _can_manage(user):
+        """Quem gere a assiduidade (159061) ou só regista faltas (159063)."""
+        return user.has_perms(PepPlusConfig.gql_mutation_manage_modulo_educacional_perms)             or user.has_perms(PepPlusConfig.gql_mutation_manage_faltas_perms)
+
+    @classmethod
+    def _pop_disciplinas_faltas(cls, data):
+        """Retira do input as listas disciplinas_basicas / disciplinas_avancadas ({tipo: lista} ou {})."""
+        listas = {}
+        for key, tipo in (('disciplinas_basicas', 'BASICA'), ('disciplinas_avancadas', 'AVANCADA')):
+            value = data.pop(key, None)
+            if value is not None:
+                listas[tipo] = value
+        if listas and data.get('disciplinas_ids') is not None:
+            raise ValidationError([{'message': 'Use disciplinasBasicas/disciplinasAvancadas ou disciplinasIds, não ambos'}])
+        return listas
+
+    @classmethod
+    def _validate_disciplinas_faltas(cls, listas, classe_id):
+        """
+        Valida as faltas por disciplina e trimestre.
+        Devolve {tipo: [(disciplina, trimestre, numero_de_faltas), ...]} pronto a gravar.
+        """
+        from .utils import decode_id
+        errors, result, vistos = [], {}, set()
+        nomes_tipo = {'BASICA': 'básicas', 'AVANCADA': 'avançadas'}
+        disciplinas_da_classe = None
+        if classe_id:
+            disciplinas_da_classe = set(
+                ClasseDisciplina.objects.filter(classe_id=classe_id).values_list('disciplina_id', flat=True))
+        for tipo, items in listas.items():
+            result[tipo] = []
+            for item in items:
+                raw_id = item.get('disciplina_id')
+                try:
+                    disc_id = int(decode_id(raw_id))
+                    disciplina = Disciplina.objects.get(id=disc_id, validity_to__isnull=True)
+                except (Disciplina.DoesNotExist, TypeError, ValueError):
+                    errors.append({'message': f'Disciplina {raw_id} não encontrada'})
+                    continue
+                trimestre = item.get('trimestre')
+                faltas = item.get('numero_de_faltas')
+                if trimestre not in cls.TRIMESTRES:
+                    errors.append({'message': f'{disciplina.nome}: trimestre inválido ({trimestre}); deve ser 1, 2 ou 3'})
+                    continue
+                if faltas is not None and faltas < 0:
+                    errors.append({'message': f'{disciplina.nome}, {trimestre}º trimestre: o número de faltas não pode ser negativo'})
+                if disciplina.nivel != tipo:
+                    errors.append({'message': f'{disciplina.nome} não é uma disciplina {nomes_tipo[tipo][:-1]}; '
+                                              f'deve ir em disciplinas {nomes_tipo.get(disciplina.nivel, disciplina.nivel)}'})
+                if disciplinas_da_classe and disciplina.id not in disciplinas_da_classe:
+                    errors.append({'message': f'{disciplina.nome} não pertence à classe do aluno'})
+                if (disciplina.id, trimestre) in vistos:
+                    errors.append({'message': f'{disciplina.nome} repetida no {trimestre}º trimestre'})
+                vistos.add((disciplina.id, trimestre))
+                result[tipo].append((disciplina, trimestre, faltas))
+        if errors:
+            raise ValidationError(errors)
+        return result
+
+    @classmethod
+    def _sync_disciplinas_faltas(cls, modulo, validated):
+        """Substitui as disciplinas (e faltas) de cada tipo enviado."""
+        for tipo, rows in validated.items():
+            ModuloEducacionalDisciplina.objects.filter(modulo=modulo, tipo=tipo).delete()
+            for disciplina, trimestre, faltas in rows:
+                ModuloEducacionalDisciplina.objects.create(
+                    modulo=modulo, disciplina=disciplina, tipo=tipo,
+                    trimestre=trimestre, numero_de_faltas=faltas,
+                )
+
     @classmethod
     def create(cls, data, user):
         """Create a new school attendance record"""
@@ -438,10 +556,13 @@ class ModuloEducacionalService(BaseService):
         if errors:
             raise ValidationError(errors)
 
-        if not user.has_perms(PepPlusConfig.gql_mutation_manage_modulo_educacional_perms):
+        if not cls._can_manage(user):
             raise PermissionDenied("User does not have permission to create school attendance records")
 
+        listas_faltas = cls._pop_disciplinas_faltas(data)
         disciplinas_ids = data.pop('disciplinas_ids', None)
+        faltas_validadas = cls._validate_disciplinas_faltas(
+            listas_faltas, data.get('classe_que_frequenta_id') or data.get('classe_id')) if listas_faltas else {}
 
         with transaction.atomic():
             from datetime import date as _date
@@ -474,6 +595,7 @@ class ModuloEducacionalService(BaseService):
             modulo.audit_user_id = user.id_for_audit
             modulo.save()
             cls._sync_disciplinas(modulo, disciplinas_ids)
+            cls._sync_disciplinas_faltas(modulo, faltas_validadas)
             return modulo
 
     @classmethod
@@ -484,14 +606,21 @@ class ModuloEducacionalService(BaseService):
         except ModuloEducacional.DoesNotExist:
             raise ValidationError([{'message': 'School attendance record not found'}])
 
-        if not user.has_perms(PepPlusConfig.gql_mutation_manage_modulo_educacional_perms):
+        if not cls._can_manage(user):
             raise PermissionDenied("User does not have permission to update school attendance records")
 
         errors = validate_modulo_educacional(data)
         if errors:
             raise ValidationError(errors)
 
+        listas_faltas = cls._pop_disciplinas_faltas(data)
         disciplinas_ids = data.pop('disciplinas_ids', None)
+        faltas_validadas = {}
+        if listas_faltas:
+            classe_id = data['classe_que_frequenta_id'] if 'classe_que_frequenta_id' in data                 else modulo.classe_que_frequenta_id
+            if not classe_id:
+                classe_id = data['classe_id'] if 'classe_id' in data else modulo.classe_id
+            faltas_validadas = cls._validate_disciplinas_faltas(listas_faltas, classe_id)
 
         with transaction.atomic():
             if 'aluno_id' in data:
@@ -540,6 +669,7 @@ class ModuloEducacionalService(BaseService):
             modulo.audit_user_id = user.id_for_audit
             modulo.save()
             cls._sync_disciplinas(modulo, disciplinas_ids)
+            cls._sync_disciplinas_faltas(modulo, faltas_validadas)
             return modulo
 
     @classmethod

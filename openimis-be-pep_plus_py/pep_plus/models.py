@@ -165,6 +165,17 @@ class ClasseDisciplina(models.Model):
         Disciplina, db_column='DisciplinaID', on_delete=models.PROTECT,
         related_name='classes_associadas'
     )
+    # Limite de faltas só para esta classe; vazio = vale o limite definido na Disciplina
+    quantidade_faltas_aceitaveis = models.IntegerField(
+        db_column='QuantidadeFaltasAceitaveis', null=True, blank=True,
+        help_text='Número máximo de faltas nesta disciplina, só para esta classe'
+    )
+
+    @property
+    def limite_faltas(self):
+        if self.quantidade_faltas_aceitaveis is not None:
+            return self.quantidade_faltas_aceitaveis
+        return self.disciplina.quantidade_faltas_aceitaveis
 
     class Meta:
         managed = True
@@ -354,11 +365,13 @@ class ModuloEducacionalDisciplina(models.Model):
         on_delete=models.PROTECT, related_name='modulos_associados'
     )
     tipo = models.CharField(db_column='Tipo', max_length=20, choices=TIPO_CHOICES)
+    trimestre = models.SmallIntegerField(db_column='Trimestre', null=True, blank=True)
+    numero_de_faltas = models.IntegerField(db_column='NumeroDeFaltas', null=True, blank=True)
 
     class Meta:
         managed = True
         db_table = 'tblModuloEducacionalDisciplina'
-        unique_together = [['modulo', 'disciplina']]
+        unique_together = [['modulo', 'disciplina', 'trimestre']]
 
     def __str__(self):
         return f"{self.modulo} - {self.disciplina} ({self.tipo})"

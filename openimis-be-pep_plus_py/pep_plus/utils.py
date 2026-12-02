@@ -180,3 +180,62 @@ def convert_uuid_to_id(field_name, uuid_value):
         # If lookup fails, return the value as-is
         logger.error(f"[PEP+] Failed to convert value to ID: {e}")
         return uuid_value
+
+
+# =============================================================================
+# Pesquisa por nome: várias palavras, sem distinguir maiúsculas nem acentos
+# =============================================================================
+
+_UNACCENT_AVAILABLE = None
+
+
+def strip_accents(text):
+    import unicodedata
+    return ''.join(c for c in unicodedata.normalize('NFKD', text) if not unicodedata.combining(c))
+
+
+def unaccent_available():
+    """True se a BD é PostgreSQL com a extensão 'unaccent' instalada (verificado uma vez por processo)."""
+    global _UNACCENT_AVAILABLE
+    if _UNACCENT_AVAILABLE is None:
+        from django.db import connection
+        try:
+            if connection.vendor != 'postgresql':
+                _UNACCENT_AVAILABLE = False
+            else:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT 1 FROM pg_extension WHERE extname = 'unaccent'")
+                    _UNACCENT_AVAILABLE = cursor.fetchone() is not None
+        except Exception:
+            logger.warning("[PEP+] Não foi possível verificar a extensão unaccent", exc_info=True)
+            return False
+    return _UNACCENT_AVAILABLE
+
+
+def apply_word_search(queryset, search, fields):
+    """
+    Filtra o queryset por todas as palavras de `search`: cada palavra tem de aparecer
+    (contida, sem distinguir maiúsculas) em pelo menos um dos `fields`.
+    Ex.: "paulo jorge" encontra first_name="Paulo", last_name="Jorge Silva".
+    Com a extensão unaccent, também ignora acentos ("Conceicao" encontra "Conceição").
+    """
+    from django.db.models import CharField, F, Func, Q
+
+    words = (search or '').split()
+    if not words:
+        return queryset
+
+    lookups = {field: field for field in fields}
+    if unaccent_available():
+        for index, field in enumerate(fields):
+            alias = f'_search_{index}'
+            queryset = queryset.annotate(**{alias: Func(F(field), function='unaccent', output_field=CharField())})
+            lookups[field] = alias
+        words = [strip_accents(word) for word in words]
+
+    for word in words:
+        condition = Q()
+        for field in fields:
+            condition |= Q(**{f'{lookups[field]}__icontains': word})
+        queryset = queryset.filter(condition)
+    return queryset

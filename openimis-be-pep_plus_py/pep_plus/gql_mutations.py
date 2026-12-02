@@ -193,6 +193,20 @@ class DeleteEscolaMutation(OpenIMISMutation):
 # PARAMETRIZAÇÃO: CLASSE MUTATIONS
 # =============================================================================
 
+class ClasseDisciplinaLimiteInput(graphene.InputObjectType):
+    """Disciplina da classe com o número máximo de faltas só para esta classe."""
+    disciplina_id = graphene.ID(required=True)
+    quantidade_faltas_aceitaveis = graphene.Int(
+        required=False, description="Máximo de faltas nesta classe; vazio = vale o limite da disciplina")
+
+
+class DisciplinaFaltasInput(graphene.InputObjectType):
+    """Faltas de uma disciplina num trimestre (assiduidade escolar)."""
+    disciplina_id = graphene.ID(required=True)
+    numero_de_faltas = graphene.Int(required=False)
+    trimestre = graphene.Int(required=False, description="1, 2 ou 3")
+
+
 class CreateClasseInput(OpenIMISMutation.Input):
     """Input for creating a Classe record"""
     nome = graphene.String(required=True)
@@ -202,6 +216,8 @@ class CreateClasseInput(OpenIMISMutation.Input):
     ativo = graphene.Boolean(required=False)
     # IDs das disciplinas associadas a esta classe (M2M)
     disciplinas_ids = graphene.List(graphene.String, required=False)
+    # Disciplinas com limite de faltas próprio desta classe (alternativa a disciplinas_ids)
+    disciplinas = graphene.List(ClasseDisciplinaLimiteInput, required=False)
 
 
 class CreateClasseMutation(OpenIMISMutation):
@@ -231,6 +247,7 @@ class UpdateClasseInput(OpenIMISMutation.Input):
     ordem = graphene.Int(required=False)
     ativo = graphene.Boolean(required=False)
     disciplinas_ids = graphene.List(graphene.String, required=False)
+    disciplinas = graphene.List(ClasseDisciplinaLimiteInput, required=False)
 
 
 class UpdateClasseMutation(OpenIMISMutation):
@@ -421,12 +438,6 @@ class DeleteTipoEncaminhamentoMutation(OpenIMISMutation):
 # EDUCATIONAL MODULE MUTATIONS
 # =============================================================================
 
-class FaixaDeFaltasEnum(graphene.Enum):
-    LOW = 'low'
-    MEDIUM = 'medium'
-    HIGH = 'high'
-
-
 class CreateModuloEducacionalInput(OpenIMISMutation.Input):
     """Input for creating school attendance record (Assiduidade Escolar)"""
     ano_registo = graphene.Int(required=False, description="Ano lectivo do registo (ex: 2026). Se omitido, usa o ano actual.")
@@ -456,11 +467,12 @@ class CreateModuloEducacionalInput(OpenIMISMutation.Input):
 
     # Frequência escolar
     classe_que_frequenta_id = graphene.String(required=False)  # FK para Classe (substituiu classe_que_frequenta: String)
-    aproveitamento_primeiro_trimestre = graphene.String(required=False)
-    faixa_de_faltas = graphene.Field(FaixaDeFaltasEnum, required=False)
 
     # Disciplinas (lista de IDs de Disciplina)
     disciplinas_ids = graphene.List(graphene.String, required=False)
+    # Faltas por disciplina e trimestre (substitui as disciplinas do tipo enviado)
+    disciplinas_basicas = graphene.List(DisciplinaFaltasInput, required=False)
+    disciplinas_avancadas = graphene.List(DisciplinaFaltasInput, required=False)
 
     # Observações
     observacoes = graphene.String(required=False)
@@ -524,11 +536,12 @@ class UpdateModuloEducacionalInput(OpenIMISMutation.Input):
 
     # Frequência escolar
     classe_que_frequenta_id = graphene.String(required=False)  # FK para Classe
-    aproveitamento_primeiro_trimestre = graphene.String(required=False)
-    faixa_de_faltas = graphene.Field(FaixaDeFaltasEnum, required=False)
 
     # Disciplinas (lista de IDs de Disciplina — substitui tudo)
     disciplinas_ids = graphene.List(graphene.String, required=False)
+    # Faltas por disciplina e trimestre (substitui as disciplinas do tipo enviado)
+    disciplinas_basicas = graphene.List(DisciplinaFaltasInput, required=False)
+    disciplinas_avancadas = graphene.List(DisciplinaFaltasInput, required=False)
 
     # Observações
     observacoes = graphene.String(required=False)
@@ -1644,7 +1657,6 @@ class CreateAlunoInput(OpenIMISMutation.Input):
 
     # Dados escolares
     escola_id = graphene.String(required=False)
-    escola_actual_id = graphene.String(required=False)
     escolaridade_actual = graphene.String(required=False)
     classe_id = graphene.String(required=False)
     classe_que_frequenta_id = graphene.String(required=False)
@@ -1686,7 +1698,6 @@ class UpdateAlunoInput(OpenIMISMutation.Input):
     ponto_referencia = graphene.String(required=False)
     meio_residencia = graphene.String(required=False)
     escola_id = graphene.String(required=False)
-    escola_actual_id = graphene.String(required=False)
     escolaridade_actual = graphene.String(required=False)
     classe_id = graphene.String(required=False)
     classe_que_frequenta_id = graphene.String(required=False)

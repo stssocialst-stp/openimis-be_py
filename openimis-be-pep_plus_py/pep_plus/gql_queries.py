@@ -97,6 +97,8 @@ class ClasseDisciplinaGQLType(DjangoObjectType):
 
     classe = graphene.Field(ClasseGQLType)
     disciplina = graphene.Field(DisciplinaGQLType)
+    limite_faltas = graphene.Int(
+        description="Máximo de faltas que vale para esta classe: o da classe, ou o da disciplina se a classe não tiver")
 
     class Meta:
         model = ClasseDisciplina
@@ -106,6 +108,10 @@ class ClasseDisciplinaGQLType(DjangoObjectType):
             "disciplina_id": ["exact"],
         }
         connection_class = ExtendedConnection
+
+
+    def resolve_limite_faltas(self, info, **kwargs):
+        return self.limite_faltas
 
 
 class TipoEncaminhamentoGQLType(DjangoObjectType):
@@ -152,7 +158,6 @@ class AlunoGQLType(DjangoObjectType):
     distrito = graphene.Field(LocationGQLType)
     localidade = graphene.Field(LocationGQLType)
     escola = graphene.Field(EscolaGQLType)
-    escola_actual = graphene.Field(EscolaGQLType)
     classe = graphene.Field(ClasseGQLType)
     classe_que_frequenta = graphene.Field(ClasseGQLType)
 
@@ -164,6 +169,7 @@ class AlunoGQLType(DjangoObjectType):
     class Meta:
         model = Aluno
         interfaces = (graphene.relay.Node,)
+        exclude = ('escola_actual',)  # deixou de ser usado no aluno
         filter_fields = {
             "id_membro_crianca": ["exact", "icontains"],
             "id_da_crianca": ["exact", "icontains"],
@@ -172,7 +178,6 @@ class AlunoGQLType(DjangoObjectType):
             "distrito_id": ["exact"],
             "localidade_id": ["exact"],
             "escola_id": ["exact"],
-            "escola_actual_id": ["exact"],
             "escolaridade_actual": ["exact"],
             "classe_id": ["exact"],
             "classe_que_frequenta_id": ["exact"],
@@ -631,7 +636,7 @@ class Query(graphene.ObjectType):
     alunos = OrderedDjangoFilterConnectionField(
         AlunoGQLType,
         orderBy=graphene.List(of_type=graphene.String),
-        search=graphene.String(),
+        search=graphene.String(description="Nome ou código da criança; várias palavras, sem distinguir maiúsculas/acentos"),
     )
 
     # ---- Educational Modules ----
@@ -646,6 +651,7 @@ class Query(graphene.ObjectType):
         classe_que_frequenta_id=graphene.String(description="Relay ID da Classe que frequenta"),
         distrito_id=graphene.String(description="Relay ID do Distrito (via Aluno)"),
         localidade_id=graphene.String(description="Relay ID da Localidade (via Aluno)"),
+        search=graphene.String(description="Nome ou código da criança; várias palavras, sem distinguir maiúsculas/acentos"),
         orderBy=graphene.List(of_type=graphene.String)
     )
 
@@ -778,12 +784,8 @@ class Query(graphene.ObjectType):
             'classe', 'classe_que_frequenta',
         )
         if search:
-            from django.db.models import Q
-            qs = qs.filter(
-                Q(individual__first_name__icontains=search)
-                | Q(individual__last_name__icontains=search)
-                | Q(id_da_crianca__icontains=search)
-            )
+            from .utils import apply_word_search
+            qs = apply_word_search(qs, search, ['individual__first_name', 'individual__last_name', 'id_da_crianca'])
         return qs
 
     def resolve_modulos_educacionais(self, info,
@@ -794,6 +796,7 @@ class Query(graphene.ObjectType):
                                       classe_que_frequenta_id=None,
                                       distrito_id=None,
                                       localidade_id=None,
+                                      search=None,
                                       **kwargs):
         from .utils import decode_id
         qs = ModuloEducacional.objects.filter(validity_to__isnull=True).select_related(
@@ -815,6 +818,9 @@ class Query(graphene.ObjectType):
             qs = qs.filter(aluno__distrito_id=decode_id(distrito_id))
         if localidade_id:
             qs = qs.filter(aluno__localidade_id=decode_id(localidade_id))
+        if search:
+            from .utils import apply_word_search
+            qs = apply_word_search(qs, search, ['nome', 'id_da_crianca'])
         from .services import get_district_filter
         df = get_district_filter(info.context.user, field_prefix='aluno__distrito')
         if df:
