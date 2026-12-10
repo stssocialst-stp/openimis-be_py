@@ -7,6 +7,7 @@ show_help() {
   ---------------------------------------------------------------
 
   start            : start django
+  start_dev        : start django runserver with autoreload (development)
   worker           : start Celery worker
   start_asgi       : use daphne -b ASGI_IP:WSGI_PORT -p SERVER_PORT  ASGI_APPLICATION
   start_wsgi       : use gunicorn -b WSGI_IP:WSGI_PORT -w WSGI_WORKERS WSGI_APPLICATION
@@ -176,6 +177,13 @@ case "$1" in
     init
     echo "Starting Django..."
     python server.py
+  ;;
+  "start_dev" )
+    # Development: Django runserver reloads the code when a .py file changes
+    # (local modules are mounted and installed with pip install -e)
+    init
+    echo "Starting Django (runserver with autoreload)..."
+    python manage.py runserver 0.0.0.0:8000
   ;;
   "start_asgi" )
     init

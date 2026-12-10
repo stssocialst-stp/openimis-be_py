@@ -16,7 +16,7 @@ services:
       retries: 5
       start_period: 30s
     volumes:
-      - database:/var/lib/postgresql/data
+      - database:/var/lib/postgresql
     restart: always
     ports:
       - "5432:5432"
@@ -133,8 +133,19 @@ services:
     volumes:
       # Mount local PEP+ module for development
       - ./openimis-be-pep_plus_py:/app/openimis-be-pep_plus_py
+      - ../openimis-be-individual_py:/app/openimis-be-individual_py
+      - ../openimis-be-grievance_social_protection_py:/app/openimis-be-grievance_social_protection_py
+      - ../openimis-be-payroll_py:/app/openimis-be-payroll_py
+      - ../openimis-be-api_etl_py:/app/openimis-be-api_etl_py
+      - ../openimis-be-claim_sampling_py:/app/openimis-be-claim_sampling_py
+      - ../openimis-be-contribution_plan_py:/app/openimis-be-contribution_plan_py
+      - ../openimis-be-payment_cycle_py:/app/openimis-be-payment_cycle_py
+      - ../openimis-be-payment_py:/app/openimis-be-payment_py
+      # Entrypoint mounted so changes to it (e.g. start_dev) need no image rebuild
+      - ./script/entrypoint.sh:/openimis-be/script/entrypoint.sh
       - ./openIMIS/file_storage:/app/file_storage
       - ./openIMIS/staticfiles:/app/staticfiles
+    entrypoint: ["/bin/sh", "-c", "pip install --no-deps git+https://github.com/openimis/openimis-be-claim_sampling_py.git@release/25.04 && pip install --no-deps -e /app/openimis-be-individual_py -e /app/openimis-be-grievance_social_protection_py -e /app/openimis-be-payroll_py -e /app/openimis-be-contribution_plan_py -e /app/openimis-be-payment_cycle_py -e /app/openimis-be-payment_py -e /app/openimis-be-api_etl_py && exec /openimis-be/script/entrypoint.sh start_dev"]
     ports:
       - "8000:8000"
     depends_on:
