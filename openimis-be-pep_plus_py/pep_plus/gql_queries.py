@@ -165,6 +165,7 @@ class AlunoGQLType(DjangoObjectType):
     first_name = graphene.String()
     last_name = graphene.String()
     dob = graphene.String()
+    nia = graphene.String(description="NIA (código) do agregado familiar do aluno")
 
     class Meta:
         model = Aluno
@@ -195,6 +196,21 @@ class AlunoGQLType(DjangoObjectType):
 
     def resolve_dob(self, info, **kwargs):
         return str(self.individual.dob) if self.individual_id and self.individual.dob else None
+
+    def resolve_nia(self, info, **kwargs):
+        """Código do agregado em que o aluno é membro activo; senão o NIA guardado na pessoa (importação)."""
+        if not self.individual_id:
+            return None
+        individual = self.individual
+        memberships = getattr(individual, 'active_group_individuals', None)
+        if memberships is None:
+            from individual.models import GroupIndividual
+            memberships = list(GroupIndividual.objects.filter(individual=individual, is_deleted=False,
+                                                              group__is_deleted=False).select_related('group'))
+        if memberships:
+            return memberships[0].group.code
+        nia = (individual.json_ext or {}).get('agregado_id')
+        return str(nia).strip().upper() if nia else None
 
 
 class ModuloEducacionalGQLType(DjangoObjectType):
@@ -637,6 +653,7 @@ class Query(graphene.ObjectType):
         AlunoGQLType,
         orderBy=graphene.List(of_type=graphene.String),
         search=graphene.String(description="Nome ou código da criança; várias palavras, sem distinguir maiúsculas/acentos"),
+        nia=graphene.String(description="NIA do agregado familiar do aluno (exacto, sem distinguir maiúsculas)"),
     )
 
     # ---- Educational Modules ----
@@ -776,13 +793,25 @@ class Query(graphene.ObjectType):
     def resolve_tipos_encaminhamento(self, info, **kwargs):
         return TipoEncaminhamento.objects.filter(validity_to__isnull=True)
 
-    def resolve_alunos(self, info, search=None, **kwargs):
+    def resolve_alunos(self, info, search=None, nia=None, **kwargs):
+        from django.db.models import Prefetch, Q
+        from individual.models import GroupIndividual
+
         qs = Aluno.objects.filter(validity_to__isnull=True).select_related(
             'individual',
             'distrito', 'localidade',
             'escola', 'escola_actual',
             'classe', 'classe_que_frequenta',
-        )
+        ).prefetch_related(Prefetch(
+            'individual__groupindividuals',
+            queryset=GroupIndividual.objects.filter(is_deleted=False, group__is_deleted=False).select_related('group'),
+            to_attr='active_group_individuals',
+        ))
+        if nia and nia.strip():
+            nia = nia.strip()
+            in_group = GroupIndividual.objects.filter(is_deleted=False, group__is_deleted=False,
+                                                      group__code__iexact=nia).values('individual_id')
+            qs = qs.filter(Q(individual_id__in=in_group) | Q(individual__json_ext__agregado_id__iexact=nia))
         if search:
             from .utils import apply_word_search
             qs = apply_word_search(qs, search, ['individual__first_name', 'individual__last_name', 'id_da_crianca'])
