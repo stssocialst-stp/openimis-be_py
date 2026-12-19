@@ -810,8 +810,8 @@ class Query(graphene.ObjectType):
         if nia and nia.strip():
             nia = nia.strip()
             in_group = GroupIndividual.objects.filter(is_deleted=False, group__is_deleted=False,
-                                                      group__code__iexact=nia).values('individual_id')
-            qs = qs.filter(Q(individual_id__in=in_group) | Q(individual__json_ext__agregado_id__iexact=nia))
+                                                      group__code__icontains=nia).values('individual_id')
+            qs = qs.filter(Q(individual_id__in=in_group) | Q(individual__json_ext__agregado_id__icontains=nia))
         if search:
             from .utils import apply_word_search
             qs = apply_word_search(qs, search, ['individual__first_name', 'individual__last_name', 'id_da_crianca'])
