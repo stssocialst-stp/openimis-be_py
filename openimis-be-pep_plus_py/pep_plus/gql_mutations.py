@@ -1741,6 +1741,99 @@ class DeleteAlunoMutation(OpenIMISMutation):
             return [{'message': str(exc), 'detail': str(exc)}]
 
 
+class ChangeIndividualGroupInput(OpenIMISMutation.Input):
+    """Input para mudar um indivíduo/aluno de agregado familiar (apenas UUID)."""
+    individual_id = graphene.UUID(required=True)
+    target_group_id = graphene.UUID(required=True)
+    allow_beneficiary_group = graphene.Boolean(required=False, default_value=False)
+
+
+class ChangeIndividualGroupMutation(OpenIMISMutation):
+    """Move um indivíduo para outro agregado usando GroupIndividualService (histórico, sinais e maker-checker)."""
+    _mutation_module = "pep_plus"
+    _mutation_class = "ChangeIndividualGroupMutation"
+
+    class Input(ChangeIndividualGroupInput):
+        pass
+
+    @classmethod
+    def async_mutate(cls, user, **data):
+        try:
+            if user.is_anonymous:
+                raise PermissionDenied("authentication_required")
+            if not user.has_perms(PepPlusConfig.gql_mutation_update_modulo_educacional_perms):
+                raise PermissionDenied("unauthorized")
+
+            from individual.models import Group, GroupIndividual, Individual
+            from individual.services import GroupIndividualService
+
+            individual_id = data['individual_id']
+            target_group_id = data['target_group_id']
+            allow_beneficiary = bool(data.get('allow_beneficiary_group'))
+
+            individual = Individual.objects.filter(id=individual_id, is_deleted=False).first()
+            if not individual:
+                return [{'message': 'Indivíduo não encontrado.', 'detail': 'individual_not_found'}]
+
+            target_group = Group.objects.filter(id=target_group_id, is_deleted=False).first()
+            if not target_group:
+                return [{'message': 'Agregado de destino não encontrado.', 'detail': 'group_not_found'}]
+
+            current_gi = (
+                GroupIndividual.objects
+                .filter(individual_id=individual_id, is_deleted=False, group__is_deleted=False)
+                .select_related('group')
+                .order_by('date_created')
+                .first()
+            )
+
+            if current_gi and str(current_gi.group_id) == str(target_group_id):
+                return None
+
+            if current_gi and current_gi.role == GroupIndividual.Role.HEAD:
+                return [{
+                    'message': 'O indivíduo é chefe do agregado atual. Altere primeiro o chefe do agregado.',
+                    'detail': 'individual_is_head',
+                }]
+
+            if not allow_beneficiary:
+                try:
+                    from social_protection.models import GroupBeneficiary
+                    affected_groups = [target_group_id]
+                    if current_gi:
+                        affected_groups.append(current_gi.group_id)
+                    if GroupBeneficiary.objects.filter(
+                        group_id__in=affected_groups, is_deleted=False
+                    ).exists():
+                        return [{
+                            'message': 'Um dos agregados está inscrito num plano de benefícios ativo. Confirme explicitamente a alteração.',
+                            'detail': 'group_has_active_beneficiary',
+                        }]
+                except ImportError:
+                    pass
+
+            svc = GroupIndividualService(user)
+            if current_gi:
+                res = svc.update({
+                    'id': current_gi.id,
+                    'group_id': target_group.id,
+                    'individual_id': individual.id,
+                })
+            else:
+                res = svc.create({
+                    'group_id': target_group.id,
+                    'individual_id': individual.id,
+                })
+
+            if isinstance(res, dict) and not res.get('success', True):
+                return [{'message': res.get('message', 'Erro ao mudar de agregado'), 'detail': str(res.get('detail', ''))}]
+
+            # Não altera distrito/escola automaticamente.
+            return None
+        except Exception as exc:
+            return [{'message': str(exc), 'detail': str(exc)}]
+
+
 # =============================================================================
 # COORDENAÇÃO DISTRITAL MUTATIONS
 # =============================================================================
@@ -2021,6 +2114,7 @@ class Mutation(graphene.ObjectType):
     create_aluno = CreateAlunoMutation.Field()
     update_aluno = UpdateAlunoMutation.Field()
     delete_aluno = DeleteAlunoMutation.Field()
+    change_individual_group = ChangeIndividualGroupMutation.Field()
 
     # ---- Educational Module mutations ----
     create_modulo_educacional = CreateModuloEducacionalMutation.Field()
