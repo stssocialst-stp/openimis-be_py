@@ -26,8 +26,8 @@ def validate_sessao_planeamento(data):
     """
     errors = []
 
-    # Código de sessão obrigatório
-    if not data.get('codigo_sessao'):
+    # Código de sessão obrigatório na criação
+    if not data.get('id') and not data.get('codigo_sessao'):
         errors.append({
             'field': 'codigo_sessao',
             'message': 'Código de sessão é obrigatório'
@@ -148,8 +148,8 @@ def validate_presenca_sessao(data):
             'message': 'Estado é obrigatório'
         })
 
-    # Validar estado válido
-    estados_validos = ['PRES', 'AUSE', 'JUST']
+    # Validar estado válido (alinhado com PresencaSessao.ESTADO_CHOICES)
+    estados_validos = ['PRES', 'FALT', 'ENCA', 'MIGR']
     if data.get('estado') and data.get('estado') not in estados_validos:
         errors.append({
             'field': 'estado',
