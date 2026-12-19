@@ -545,6 +545,54 @@ class ModuloEducacionalService(BaseService):
         return result
 
     @classmethod
+    def recalcular_faixa_de_faltas(cls, modulo):
+        """Recalcula faixa_de_faltas ('low'/'medium'/'high') a partir das faltas das disciplinas."""
+        rows = list(
+            ModuloEducacionalDisciplina.objects.filter(modulo=modulo).select_related('disciplina')
+        )
+        faltas_vals = [r.numero_de_faltas for r in rows if r.numero_de_faltas is not None]
+        if not faltas_vals:
+            return modulo.faixa_de_faltas
+
+        total_faltas = sum(faltas_vals)
+
+        classe = modulo.classe_que_frequenta or modulo.classe
+        limites_por_disc = {}
+        if classe:
+            for cd in ClasseDisciplina.objects.filter(classe=classe):
+                limites_por_disc[cd.disciplina_id] = cd.quantidade_faltas_aceitaveis
+
+        total_limite = 0
+        for r in rows:
+            if r.numero_de_faltas is None:
+                continue
+            lim = limites_por_disc.get(r.disciplina_id)
+            if lim is None and r.disciplina:
+                lim = r.disciplina.quantidade_faltas_aceitaveis
+            if lim is not None:
+                total_limite += lim
+
+        if total_limite > 0:
+            if total_faltas <= total_limite * 0.5:
+                nova_faixa = 'low'
+            elif total_faltas <= total_limite:
+                nova_faixa = 'medium'
+            else:
+                nova_faixa = 'high'
+        else:
+            if total_faltas <= 5:
+                nova_faixa = 'low'
+            elif total_faltas <= 15:
+                nova_faixa = 'medium'
+            else:
+                nova_faixa = 'high'
+
+        if modulo.faixa_de_faltas != nova_faixa:
+            modulo.faixa_de_faltas = nova_faixa
+            modulo.save(update_fields=['faixa_de_faltas'])
+        return nova_faixa
+
+    @classmethod
     def _sync_disciplinas_faltas(cls, modulo, validated):
         """Substitui as disciplinas (e faltas) de cada tipo enviado."""
         for tipo, rows in validated.items():
@@ -554,6 +602,7 @@ class ModuloEducacionalService(BaseService):
                     modulo=modulo, disciplina=disciplina, tipo=tipo,
                     trimestre=trimestre, numero_de_faltas=faltas,
                 )
+        cls.recalcular_faixa_de_faltas(modulo)
 
     @classmethod
     def create(cls, data, user):
