@@ -121,7 +121,10 @@ class ModuloPEPService(BaseService):
             raise PermissionDenied("User does not have permission to delete ModuloPEP records")
 
         with transaction.atomic():
-            modulo.delete_history(user=user)
+            from django.utils import timezone
+            modulo.validity_to = timezone.now()
+            modulo.audit_user_id = user.id_for_audit
+            modulo.save()
             return modulo
 
 
@@ -438,7 +441,10 @@ class TipoEncaminhamentoService(BaseService):
             raise PermissionDenied("User does not have permission to delete TipoEncaminhamento records")
 
         with transaction.atomic():
-            tipo.delete_history(user=user)
+            from django.utils import timezone
+            tipo.validity_to = timezone.now()
+            tipo.audit_user_id = user.id_for_audit
+            tipo.save()
             return tipo
 
 
@@ -684,7 +690,10 @@ class ModuloEducacionalService(BaseService):
             raise PermissionDenied("User does not have permission to delete school attendance records")
 
         with transaction.atomic():
-            modulo.delete_history(user=user)
+            from django.utils import timezone
+            modulo.validity_to = timezone.now()
+            modulo.audit_user_id = user.id_for_audit
+            modulo.save()
             return modulo
 
 
@@ -893,7 +902,10 @@ class SessaoPEPService(BaseService):
             raise PermissionDenied("User does not have permission to delete PEP sessions")
 
         with transaction.atomic():
-            sessao.delete_history(user=user)
+            from django.utils import timezone
+            sessao.validity_to = timezone.now()
+            sessao.audit_user_id = user.id_for_audit
+            sessao.save()
             return sessao
 
     @classmethod
