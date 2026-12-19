@@ -666,8 +666,9 @@ class Query(graphene.ObjectType):
         escola_actual_id=graphene.String(description="Relay ID da Escola actual"),
         classe_id=graphene.String(description="Relay ID da Classe"),
         classe_que_frequenta_id=graphene.String(description="Relay ID da Classe que frequenta"),
-        distrito_id=graphene.String(description="Relay ID do Distrito (via Aluno)"),
+        distrito_id=graphene.String(description="Relay ID do Distrito (via Aluno ou Escola)"),
         localidade_id=graphene.String(description="Relay ID da Localidade (via Aluno)"),
+        nia=graphene.String(description="NIA do agregado do aluno (parcial, sem distinguir maiúsculas)"),
         search=graphene.String(description="Nome ou código da criança; várias palavras, sem distinguir maiúsculas/acentos"),
         orderBy=graphene.List(of_type=graphene.String)
     )
@@ -825,6 +826,7 @@ class Query(graphene.ObjectType):
                                       classe_que_frequenta_id=None,
                                       distrito_id=None,
                                       localidade_id=None,
+                                      nia=None,
                                       search=None,
                                       **kwargs):
         from .utils import decode_id
@@ -844,9 +846,27 @@ class Query(graphene.ObjectType):
         if classe_que_frequenta_id:
             qs = qs.filter(classe_que_frequenta_id=decode_id(classe_que_frequenta_id))
         if distrito_id:
-            qs = qs.filter(aluno__distrito_id=decode_id(distrito_id))
+            from django.db.models import Q
+            d_id = decode_id(distrito_id)
+            qs = qs.filter(
+                Q(aluno__distrito_id=d_id)
+                | Q(escola__distrito_id=d_id)
+                | Q(escola_actual__distrito_id=d_id)
+            )
         if localidade_id:
             qs = qs.filter(aluno__localidade_id=decode_id(localidade_id))
+        if nia and nia.strip():
+            from django.db.models import Q
+            from individual.models import GroupIndividual
+            term = nia.strip()
+            in_group = GroupIndividual.objects.filter(
+                is_deleted=False, group__is_deleted=False,
+                group__code__icontains=term,
+            ).values('individual_id')
+            qs = qs.filter(
+                Q(aluno__individual_id__in=in_group)
+                | Q(aluno__individual__json_ext__agregado_id__icontains=term)
+            )
         if search:
             from .utils import apply_word_search
             qs = apply_word_search(qs, search, ['nome', 'id_da_crianca'])
