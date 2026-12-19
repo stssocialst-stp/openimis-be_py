@@ -860,7 +860,7 @@ class SessaoPEPService(BaseService):
         if not user.has_perms(PepPlusConfig.gql_mutation_update_sessao_pep_perms):
             raise PermissionDenied("User does not have permission to update PEP sessions")
 
-        errors = validate_sessao_planeamento(data)
+        errors = validate_sessao_planeamento({**data, 'id': sessao_id})
         if errors:
             raise ValidationError(errors)
 
