@@ -15,6 +15,7 @@ DEFAULT_CONFIG = {
     "gql_mutation_delete_presenca_sessao_perms":       ["159032"],
     "gql_mutation_manage_execucao_sessao_perms":       ["159041"],
     "gql_mutation_manage_supervisao_sessao_perms":     ["159051"],
+    "gql_query_modulo_educacional_perms":              ["159060"],
     "gql_mutation_manage_modulo_educacional_perms":    ["159061"],
     "gql_mutation_delete_modulo_educacional_perms":    ["159062"],
     "gql_mutation_manage_faltas_perms":                ["159063"],
@@ -49,6 +50,7 @@ class PepPlusConfig(AppConfig):
     gql_mutation_delete_presenca_sessao_perms      = ["159032"]
     gql_mutation_manage_execucao_sessao_perms      = ["159041"]
     gql_mutation_manage_supervisao_sessao_perms    = ["159051"]
+    gql_query_modulo_educacional_perms             = ["159060"]
     gql_mutation_manage_modulo_educacional_perms   = ["159061"]
     gql_mutation_delete_modulo_educacional_perms   = ["159062"]
     # Só registar/editar faltas (assiduidade escolar), sem gerir alunos
