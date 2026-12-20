@@ -3,7 +3,7 @@ from django.apps import AppConfig
 MODULE_NAME = "pep_plus"
 
 DEFAULT_CONFIG = {
-    "gql_query_pep_perms":                            ["159001"],
+    "gql_query_pep_perms":                            ["159000"],
     "gql_mutation_manage_modulo_pep_perms":            ["159011"],
     "gql_mutation_manage_escola_perms":                ["159012"],
     "gql_mutation_manage_disciplina_perms":            ["159013"],
@@ -38,7 +38,7 @@ class PepPlusConfig(AppConfig):
     name = MODULE_NAME
 
     # Right IDs — padrão openIMIS, usados em services.py e registados em modulesPermissions
-    gql_query_pep_perms                            = ["159001"]
+    gql_query_pep_perms                            = ["159000"]
     gql_mutation_manage_modulo_pep_perms           = ["159011"]
     gql_mutation_manage_escola_perms               = ["159012"]
     gql_mutation_manage_disciplina_perms           = ["159013"]
