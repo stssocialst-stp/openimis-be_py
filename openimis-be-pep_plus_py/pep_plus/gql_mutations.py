@@ -1761,6 +1761,7 @@ class ChangeIndividualGroupMutation(OpenIMISMutation):
         try:
             if user.is_anonymous:
                 raise PermissionDenied("authentication_required")
+            from .apps import PepPlusConfig
             if not user.has_perms(PepPlusConfig.gql_mutation_update_modulo_educacional_perms):
                 raise PermissionDenied("unauthorized")
 
