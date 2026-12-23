@@ -280,6 +280,18 @@ class SessaoPEPGQLType(DjangoObjectType):
     def resolve_tecnicos_formadores(self, info):
         return [st.tecnico for st in self.tecnicos_formadores.select_related('tecnico').all()]
 
+    def resolve_presencas(self, info, **kwargs):
+        return self.presencas.filter(validity_to__isnull=True)
+
+    def resolve_supervisoes(self, info, **kwargs):
+        return self.supervisoes.filter(validity_to__isnull=True)
+
+    def resolve_execucao(self, info):
+        execucao = getattr(self, 'execucao', None)
+        if execucao and execucao.validity_to is None:
+            return execucao
+        return None
+
     class Meta:
         model = SessaoPEP
         interfaces = (graphene.relay.Node,)
