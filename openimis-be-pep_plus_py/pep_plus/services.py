@@ -1221,9 +1221,11 @@ class PresencaSessaoService(BaseService):
                 item_payload = {
                     'sessao_id': sessao.id,
                     'familia_id': item_dict.get('familia_id'),
+                    'nome_familia': item_dict.get('nome_familia'),
                     'estado': item_dict.get('estado'),
                     'codigo_encaminhamento': item_dict.get('codigo_encaminhamento'),
                     'tipo_encaminhamento_id': item_dict.get('tipo_encaminhamento_id'),
+                    'observacoes': item_dict.get('observacoes'),
                 }
                 errors = validate_presenca_sessao(item_payload)
                 if errors:
