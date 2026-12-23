@@ -954,30 +954,33 @@ class DeletePresencaSessaoMutation(OpenIMISMutation):
 class PresencaItemInput(graphene.InputObjectType):
     """Input for a single family attendance record"""
     familia_id = graphene.String(required=True)
-    estado = graphene.String(required=True)  # PRES, FALT, ENCA
+    nome_familia = graphene.String(required=False)
+    estado = graphene.String(required=True)  # PRES, FALT, ENCA, MIGR
     codigo_encaminhamento = graphene.String(required=False)
     tipo_encaminhamento_id = graphene.String(required=False)
+    observacoes = graphene.String(required=False)
 
 
 class RegistrarPresencasBatchInput(OpenIMISMutation.Input):
-    """Input for batch attendance registration with session details (Ferramenta 2)"""
-    # Detalhes da sessão
+    """Input for batch attendance registration (Ferramenta 2)"""
+    # Sessão (obrigatória); os restantes campos de sessão são opcionais quando a sessão já existe
     sessao_id = graphene.String(required=True)
-    data_sessao = graphene.Date(required=True)
-    distrito_id = graphene.String(required=True)
-    formador_id = graphene.String(required=True)
+    data_sessao = graphene.Date(required=False)
+    distrito_id = graphene.String(required=False)
+    formador_id = graphene.String(required=False)
     localidade_id = graphene.String(required=False)
     modulo_id = graphene.String(required=False)   # FK para ModuloPEP
     mes_modulo_anterior = graphene.String(required=False)
-    codigo_sessao = graphene.String(required=True)
-    grupo_familia_id = graphene.String(required=True)
+    codigo_sessao = graphene.String(required=False)
+    grupo_familia_id = graphene.String(required=False)
+    criar_execucao = graphene.Boolean(required=False, default_value=False)
 
     # Array de presenças
-    presencas = graphene.List(PresencaItemInput, required=True)
+    presencas = graphene.List(graphene.NonNull(PresencaItemInput), required=True)
 
 
 class RegistrarPresencasBatchMutation(OpenIMISMutation):
-    """Batch register attendance records with session details (Ferramenta 2)"""
+    """Batch register attendance records in a single transaction (Ferramenta 2)"""
     _mutation_module = "pep_plus"
     _mutation_class = "RegistrarPresencasBatchMutation"
 

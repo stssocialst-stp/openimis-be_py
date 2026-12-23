@@ -1154,8 +1154,10 @@ class PresencaSessaoService(BaseService):
 
     @classmethod
     def registrar_presencas_batch(cls, data, user):
-        """Batch register attendance with session execution details (Ferramenta 2)"""
+        """Batch register attendance in a single transaction (Ferramenta 2)."""
+        from django.utils import timezone
         from .models import SessaoPEP, ExecucaoSessao
+        from .utils import decode_id
 
         if not user.has_perms(PepPlusConfig.gql_mutation_manage_presenca_sessao_perms):
             raise PermissionDenied("User does not have permission to create attendance records")
@@ -1165,55 +1167,90 @@ class PresencaSessaoService(BaseService):
         except SessaoPEP.DoesNotExist:
             raise ValidationError([{'message': 'Session not found'}])
 
-        if sessao.distrito_id != data['distrito_id']:
+        if data.get('distrito_id') and str(sessao.distrito_id) != str(data['distrito_id']):
             raise ValidationError([{'message': 'District ID does not match session district'}])
-        if sessao.grupo_familia_id != data['grupo_familia_id']:
+        if data.get('grupo_familia_id') and str(sessao.grupo_familia_id) != str(data['grupo_familia_id']):
             raise ValidationError([{'message': 'Family group ID does not match session family group'}])
 
+        criar_execucao = bool(data.get('criar_execucao', False))
+        if criar_execucao and not data.get('formador_id'):
+            raise ValidationError([{'message': 'formador_id é obrigatório quando criar_execucao=true'}])
+
+        now = timezone.now()
+
         with transaction.atomic():
-            # Update SessaoPEP with actual execution data
-            sessao.data_sessao = data['data_sessao']
-            if 'modulo_id' in data and data['modulo_id']:
+            # Atualizar campos da sessão apenas se forem enviados
+            sessao_changed = False
+            if data.get('data_sessao'):
+                sessao.data_sessao = data['data_sessao']
+                sessao_changed = True
+            if data.get('modulo_id'):
                 sessao.modulo_id = data['modulo_id']
+                sessao_changed = True
             if 'mes_modulo_anterior' in data:
                 sessao.mes_modulo_anterior = data['mes_modulo_anterior']
-            sessao.audit_user_id = user.id_for_audit
-            sessao.save()
+                sessao_changed = True
+            if sessao_changed:
+                sessao.audit_user_id = user.id_for_audit
+                sessao.save()
 
-            # Create or update ExecucaoSessao
-            execucao, created = ExecucaoSessao.objects.update_or_create(
-                sessao=sessao,
-                defaults={
-                    'formador_id': data['formador_id'],
-                    'localidade_id': data.get('localidade_id'),
-                    'data_execucao': data['data_sessao']
-                }
-            )
-            if created:
-                execucao.audit_user_id = user.id_for_audit
-                execucao.save()
+            # Não criar ExecucaoSessao por omissão (só quando criar_execucao=True)
+            execucao = None
+            if criar_execucao:
+                execucao, created = ExecucaoSessao.objects.update_or_create(
+                    sessao=sessao,
+                    defaults={
+                        'formador_id': data['formador_id'],
+                        'localidade_id': data.get('localidade_id'),
+                        'data_execucao': data.get('data_sessao') or sessao.data_sessao,
+                    }
+                )
+                if created:
+                    execucao.audit_user_id = user.id_for_audit
+                    execucao.save()
 
-            # Register all family attendances
+            # Registar todas as presenças numa única transação ("tudo ou nada")
             presencas = []
-            for presenca_item in data['presencas']:
+            for idx, presenca_item in enumerate(data.get('presencas') or [], start=1):
+                item_dict = dict(presenca_item)
+                familia_label = item_dict.get('nome_familia') or item_dict.get('familia_id') or f'linha {idx}'
+
+                if item_dict.get('tipo_encaminhamento_id'):
+                    item_dict['tipo_encaminhamento_id'] = decode_id(item_dict['tipo_encaminhamento_id'])
+
+                item_payload = {
+                    'sessao_id': sessao.id,
+                    'familia_id': item_dict.get('familia_id'),
+                    'estado': item_dict.get('estado'),
+                    'codigo_encaminhamento': item_dict.get('codigo_encaminhamento'),
+                    'tipo_encaminhamento_id': item_dict.get('tipo_encaminhamento_id'),
+                }
+                errors = validate_presenca_sessao(item_payload)
+                if errors:
+                    msgs = [e.get('message', str(e)) if isinstance(e, dict) else str(e) for e in errors]
+                    raise ValidationError([{'message': f'Família "{familia_label}": {"; ".join(msgs)}'}])
+
+                if item_dict.get('estado') == 'ENCA' and not item_dict.get('tipo_encaminhamento_id'):
+                    raise ValidationError([{'message': f'Família "{familia_label}": tipo_encaminhamento_id é obrigatório para estado ENCA.'}])
+
+                # Soft-delete das presenças anteriores desta família na sessão (sem chave duplicada)
                 PresencaSessao.objects.filter(
                     sessao=sessao,
-                    familia_id=presenca_item['familia_id'],
-                    validity_to__isnull=True
-                ).delete()
+                    familia_id=item_dict['familia_id'],
+                    validity_to__isnull=True,
+                ).update(validity_to=now, audit_user_id=user.id_for_audit)
 
                 presenca = PresencaSessao.objects.create(
                     sessao=sessao,
-                    familia_id=presenca_item['familia_id'],
-                    nome_familia=presenca_item.get('nome_familia'),
+                    familia_id=item_dict['familia_id'],
+                    nome_familia=item_dict.get('nome_familia'),
                     grupo_id=sessao.grupo_familia_id,
-                    estado=presenca_item['estado'],
-                    codigo_encaminhamento=presenca_item.get('codigo_encaminhamento'),
-                    tipo_encaminhamento_id=presenca_item.get('tipo_encaminhamento_id'),
-                    observacoes=presenca_item.get('observacoes')
+                    estado=item_dict['estado'],
+                    codigo_encaminhamento=item_dict.get('codigo_encaminhamento'),
+                    tipo_encaminhamento_id=item_dict.get('tipo_encaminhamento_id'),
+                    observacoes=item_dict.get('observacoes'),
+                    audit_user_id=user.id_for_audit,
                 )
-                presenca.audit_user_id = user.id_for_audit
-                presenca.save()
                 presencas.append(presenca)
 
             return {'execucao': execucao, 'presencas': presencas}
