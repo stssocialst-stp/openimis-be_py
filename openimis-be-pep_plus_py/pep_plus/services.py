@@ -1120,7 +1120,10 @@ class PresencaSessaoService(BaseService):
             raise PermissionDenied("User does not have permission to delete attendance records")
 
         with transaction.atomic():
-            presenca.delete_history(user=user)
+            from django.utils import timezone
+            presenca.validity_to = timezone.now()
+            presenca.audit_user_id = user.id_for_audit
+            presenca.save()
             return presenca
 
     @classmethod
