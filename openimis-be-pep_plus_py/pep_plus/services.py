@@ -1235,24 +1235,27 @@ class PresencaSessaoService(BaseService):
                 if item_dict.get('estado') == 'ENCA' and not item_dict.get('tipo_encaminhamento_id'):
                     raise ValidationError([{'message': f'Família "{familia_label}": tipo_encaminhamento_id é obrigatório para estado ENCA.'}])
 
-                # Soft-delete das presenças anteriores desta família na sessão (sem chave duplicada)
-                PresencaSessao.objects.filter(
+                # Atualiza o registo existente para respeitar unique_together (sessao, familia_id)
+                presenca = PresencaSessao.objects.filter(
                     sessao=sessao,
                     familia_id=item_dict['familia_id'],
-                    validity_to__isnull=True,
-                ).update(validity_to=now, audit_user_id=user.id_for_audit)
-
-                presenca = PresencaSessao.objects.create(
-                    sessao=sessao,
-                    familia_id=item_dict['familia_id'],
+                ).first()
+                fields = dict(
                     nome_familia=item_dict.get('nome_familia'),
                     grupo_id=sessao.grupo_familia_id,
                     estado=item_dict['estado'],
                     codigo_encaminhamento=item_dict.get('codigo_encaminhamento'),
                     tipo_encaminhamento_id=item_dict.get('tipo_encaminhamento_id'),
                     observacoes=item_dict.get('observacoes'),
-                    audit_user_id=user.id_for_audit,
+                    validity_to=None,
                 )
+                if presenca:
+                    for k, v in fields.items():
+                        setattr(presenca, k, v)
+                else:
+                    presenca = PresencaSessao(sessao=sessao, familia_id=item_dict['familia_id'], **fields)
+                presenca.audit_user_id = user.id_for_audit  # atributo (não coluna)
+                presenca.save()
                 presencas.append(presenca)
 
             return {'execucao': execucao, 'presencas': presencas}
