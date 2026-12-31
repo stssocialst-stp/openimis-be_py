@@ -1256,11 +1256,6 @@ class PresencaSessaoService(BaseService):
         if not user.has_perms(PepPlusConfig.gql_mutation_manage_presenca_sessao_perms):
             raise PermissionDenied("User does not have permission to create attendance records")
 
-        from .models import SessaoPEP
-        sessao_obj = SessaoPEP.objects.filter(id=data['sessao_id'], validity_to__isnull=True).first()
-        if sessao_obj:
-            GrupoFamiliarMembroService.check_familia_no_grupo(sessao_obj.grupo_familia_id, data['familia_id'])
-
         with transaction.atomic():
             presencas = []
             for familia_data in familias_list:
