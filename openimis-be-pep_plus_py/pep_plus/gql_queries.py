@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 from .models import (
     ModuloPEP, Escola, Classe, ClasseDisciplina, Disciplina, TipoEncaminhamento,
     Aluno, ModuloEducacional, ModuloEducacionalDisciplina,
-    GrupoFamiliar, SessaoPEP, SessaoPEPTecnico, PresencaSessao,
+    GrupoFamiliar, GrupoFamiliarMembro, SessaoPEP, SessaoPEPTecnico, PresencaSessao,
     ExecucaoSessao, SupervisaoSessao,
     RelatorioDistritalBimestral, RelatorioDistEncaminhamento,
     EncaminhamentoSessao, RoteiroReuniaoBimestral, RelatorioSupervisaoBimestral,
@@ -249,11 +249,48 @@ class ModuloEducacionalGQLType(DjangoObjectType):
         return self.disciplinas_associadas.filter(disciplina__validity_to__isnull=True)
 
 
+class GrupoFamiliarMembroGQLType(DjangoObjectType):
+    """GraphQL Type for Family Group Member (linked individual.Group)."""
+
+    agregado = graphene.Field('individual.gql_queries.GroupGQLType')
+
+    def resolve_agregado(self, info):
+        return self.agregado
+
+    class Meta:
+        model = GrupoFamiliarMembro
+        interfaces = (graphene.relay.Node,)
+        filter_fields = {
+            "grupo_familiar_id": ["exact"],
+            "agregado_id": ["exact"],
+        }
+        connection_class = ExtendedConnection
+
+
 class GrupoFamiliarGQLType(DjangoObjectType):
     """GraphQL Type for Family Group"""
 
     distrito = graphene.Field(LocationGQLType)
     localidade = graphene.Field(LocationGQLType)
+    membros = OrderedDjangoFilterConnectionField(
+        GrupoFamiliarMembroGQLType,
+        search=graphene.String(description="Pesquisa por código do agregado"),
+        ativos=graphene.Boolean(default_value=True, description="Apenas membros ativos (sem data de saída)"),
+    )
+
+    def resolve_numero_familias(self, info):
+        count = self.membros.filter(validity_to__isnull=True, data_saida__isnull=True).count()
+        return count if count > 0 else self.numero_familias
+
+    def resolve_membros(self, info, search=None, ativos=True, **kwargs):
+        from django.db.models import Q
+        qs = self.membros.filter(validity_to__isnull=True).select_related('agregado', 'agregado__location')
+        if ativos:
+            qs = qs.filter(data_saida__isnull=True)
+        if search and search.strip():
+            term = search.strip()
+            qs = qs.filter(Q(agregado__code__icontains=term))
+        return qs.order_by('-data_entrada', 'id')
 
     class Meta:
         model = GrupoFamiliar
@@ -690,6 +727,7 @@ class Query(graphene.ObjectType):
     grupos_familiares = OrderedDjangoFilterConnectionField(
         GrupoFamiliarGQLType,
         distrito_id=graphene.String(description="Relay ID do distrito — filtra apenas os grupos desse distrito"),
+        agregado_id=graphene.String(description="UUID ou Relay ID do agregado — filtra o grupo onde está ativo"),
         orderBy=graphene.List(of_type=graphene.String)
     )
 
@@ -888,7 +926,7 @@ class Query(graphene.ObjectType):
             qs = qs.filter(**df)
         return qs
 
-    def resolve_grupos_familiares(self, info, distrito_id=None, **kwargs):
+    def resolve_grupos_familiares(self, info, distrito_id=None, agregado_id=None, **kwargs):
         from .utils import decode_id
         from .services import get_district_filter
         qs = GrupoFamiliar.objects.filter(validity_to__isnull=True).select_related(
@@ -896,6 +934,13 @@ class Query(graphene.ObjectType):
         )
         if distrito_id:
             qs = qs.filter(distrito_id=decode_id(distrito_id))
+        if agregado_id:
+            ag_id = decode_id(agregado_id)
+            qs = qs.filter(
+                membros__agregado_id=ag_id,
+                membros__validity_to__isnull=True,
+                membros__data_saida__isnull=True,
+            ).distinct()
         df = get_district_filter(info.context.user)
         if df:
             qs = qs.filter(**df)

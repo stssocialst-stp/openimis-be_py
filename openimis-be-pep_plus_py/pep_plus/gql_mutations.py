@@ -678,6 +678,62 @@ class DeleteGrupoFamiliarMutation(OpenIMISMutation):
             return [{'message': str(exc), 'detail': str(exc)}]
 
 
+class AdicionarFamiliasGrupoInput(OpenIMISMutation.Input):
+    """Input para associar agregados (individual.Group) a um Grupo Familiar PEP+."""
+    grupo_familiar_id = graphene.String(required=True)
+    agregado_ids = graphene.List(graphene.NonNull(graphene.String), required=True)
+    mover_se_noutro_grupo = graphene.Boolean(required=False, default_value=False)
+
+
+class AdicionarFamiliasGrupoMutation(OpenIMISMutation):
+    """Adiciona uma ou mais famílias (agregados) a um Grupo Familiar PEP+ em lote."""
+    _mutation_module = "pep_plus"
+    _mutation_class = "AdicionarFamiliasGrupoMutation"
+
+    class Input(AdicionarFamiliasGrupoInput):
+        pass
+
+    @classmethod
+    def async_mutate(cls, user, **data):
+        try:
+            from .services import GrupoFamiliarMembroService
+            grupo_id = decode_id(data['grupo_familiar_id'])
+            agregado_ids = [decode_id(a) for a in (data.get('agregado_ids') or [])]
+            mover = bool(data.get('mover_se_noutro_grupo', False))
+            GrupoFamiliarMembroService.adicionar_familias(grupo_id, agregado_ids, mover, user)
+            return None
+        except Exception as exc:
+            return [{'message': str(exc), 'detail': str(exc)}]
+
+
+class RemoverFamiliaGrupoInput(OpenIMISMutation.Input):
+    """Input para registar a saída de uma família de um Grupo Familiar PEP+."""
+    membro_id = graphene.String(required=True)
+    data_saida = graphene.Date(required=False)
+    observacoes = graphene.String(required=False)
+
+
+class RemoverFamiliaGrupoMutation(OpenIMISMutation):
+    """Remove logicamente (data_saida) uma família de um Grupo Familiar PEP+."""
+    _mutation_module = "pep_plus"
+    _mutation_class = "RemoverFamiliaGrupoMutation"
+
+    class Input(RemoverFamiliaGrupoInput):
+        pass
+
+    @classmethod
+    def async_mutate(cls, user, **data):
+        try:
+            from .services import GrupoFamiliarMembroService
+            membro_id = decode_id(data['membro_id'])
+            GrupoFamiliarMembroService.remover_familia(
+                membro_id, data.get('data_saida'), data.get('observacoes'), user
+            )
+            return None
+        except Exception as exc:
+            return [{'message': str(exc), 'detail': str(exc)}]
+
+
 # =============================================================================
 # PEP SESSION MUTATIONS (Ferramenta 1)
 # =============================================================================
@@ -2129,6 +2185,8 @@ class Mutation(graphene.ObjectType):
     create_grupo_familiar = CreateGrupoFamiliarMutation.Field()
     update_grupo_familiar = UpdateGrupoFamiliarMutation.Field()
     delete_grupo_familiar = DeleteGrupoFamiliarMutation.Field()
+    adicionar_familias_grupo = AdicionarFamiliasGrupoMutation.Field()
+    remover_familia_grupo = RemoverFamiliaGrupoMutation.Field()
 
     # ---- PEP Session mutations (Ferramenta 1) ----
     create_sessao_pep = CreateSessaoPEPMutation.Field()

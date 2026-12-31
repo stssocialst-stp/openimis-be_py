@@ -3,7 +3,9 @@ PEP+ Models
 Defines all database models for the PEP+ (Programa de Educação Positiva) system
 """
 import uuid
+from datetime import date
 from django.db import models
+from django.db.models import Q
 from django.conf import settings
 from core import models as core_models
 from location.models import Location
@@ -399,6 +401,35 @@ class GrupoFamiliar(core_models.VersionedModel):
 
     def __str__(self):
         return f"{self.codigo} - {self.nome}"
+
+
+class GrupoFamiliarMembro(core_models.VersionedModel):
+    """Agregado (individual.Group) que pertence a um Grupo Familiar PEP+."""
+    id = models.AutoField(db_column='GrupoFamiliarMembroID', primary_key=True)
+    uuid = models.CharField(db_column='GrupoFamiliarMembroUUID', max_length=36, default=uuid.uuid4, unique=True)
+    grupo_familiar = models.ForeignKey(
+        GrupoFamiliar, db_column='GrupoFamiliarID', on_delete=models.CASCADE, related_name='membros'
+    )
+    agregado = models.ForeignKey(
+        'individual.Group', db_column='AgregadoID', on_delete=models.PROTECT, related_name='grupos_pep'
+    )
+    data_entrada = models.DateField(db_column='DataEntrada', default=date.today)
+    data_saida = models.DateField(db_column='DataSaida', null=True, blank=True)
+    observacoes = models.TextField(db_column='Observacoes', null=True, blank=True)
+
+    class Meta:
+        managed = True
+        db_table = 'tblGrupoFamiliarMembro'
+        constraints = [
+            models.UniqueConstraint(
+                fields=['agregado'],
+                condition=Q(validity_to__isnull=True, data_saida__isnull=True),
+                name='uq_agregado_um_grupo_ativo',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.grupo_familiar.codigo} - {self.agregado_id}"
 
 
 class SessaoPEP(core_models.VersionedModel):

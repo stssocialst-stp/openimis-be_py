@@ -838,8 +838,125 @@ class GrupoFamiliarService(BaseService):
             raise PermissionDenied("User does not have permission to delete family groups")
 
         with transaction.atomic():
-            grupo.delete_history(user=user)
+            from django.utils import timezone
+            grupo.validity_to = timezone.now()
+            grupo.audit_user_id = user.id_for_audit
+            grupo.save()
             return grupo
+
+
+class GrupoFamiliarMembroService:
+    """Service for managing aggregated households (individual.Group) inside a GrupoFamiliar."""
+
+    @classmethod
+    def active_count(cls, grupo_familiar_id):
+        from .models import GrupoFamiliarMembro
+        return GrupoFamiliarMembro.objects.filter(
+            grupo_familiar_id=grupo_familiar_id,
+            validity_to__isnull=True,
+            data_saida__isnull=True,
+        ).count()
+
+    @classmethod
+    def check_familia_no_grupo(cls, grupo_familiar_id, familia_id):
+        """Se o grupo tiver membros ativos, exige que familia_id seja um agregado membro ativo."""
+        from .models import GrupoFamiliarMembro
+        if not grupo_familiar_id:
+            return
+        qs = GrupoFamiliarMembro.objects.filter(
+            grupo_familiar_id=grupo_familiar_id,
+            validity_to__isnull=True,
+            data_saida__isnull=True,
+        )
+        if not qs.exists():
+            return
+        if not qs.filter(agregado_id=familia_id).exists():
+            raise ValidationError([{'message': f'Família "{familia_id}": familia_fora_do_grupo'}])
+
+    @classmethod
+    def _belongs_to_district(cls, agregado, distrito_id):
+        loc = agregado.location
+        if not loc:
+            return False
+        if loc.id == distrito_id:
+            return True
+        if loc.parent_id == distrito_id:
+            return True
+        return False
+
+    @classmethod
+    def adicionar_familias(cls, grupo_familiar_id, agregado_ids, mover_se_noutro_grupo, user):
+        from datetime import date
+        from individual.models import Group
+        from .models import GrupoFamiliarMembro
+
+        if not user.has_perms(PepPlusConfig.gql_mutation_manage_grupo_familiar_perms):
+            raise PermissionDenied("User does not have permission to manage family groups")
+
+        grupo = GrupoFamiliar.objects.filter(id=grupo_familiar_id, validity_to__isnull=True).first()
+        if not grupo:
+            raise ValidationError([{'message': 'Grupo familiar não encontrado'}])
+
+        hoje = date.today()
+        criados = []
+
+        with transaction.atomic():
+            for ag_id in agregado_ids:
+                ag = Group.objects.filter(id=ag_id, is_deleted=False).select_related('location').first()
+                if not ag:
+                    raise ValidationError([{'message': f'Agregado {ag_id}: agregado_nao_encontrado'}])
+
+                if not cls._belongs_to_district(ag, grupo.distrito_id):
+                    raise ValidationError([{'message': f'Agregado {ag.code}: agregado_fora_do_distrito'}])
+
+                ativo_atual = (
+                    GrupoFamiliarMembro.objects
+                    .filter(agregado_id=ag.id, validity_to__isnull=True, data_saida__isnull=True)
+                    .select_related('grupo_familiar')
+                    .first()
+                )
+                if ativo_atual:
+                    if ativo_atual.grupo_familiar_id == grupo.id:
+                        criados.append(ativo_atual)
+                        continue
+                    if not mover_se_noutro_grupo:
+                        raise ValidationError([{
+                            'message': f'Agregado {ag.code}: agregado_noutro_grupo ({ativo_atual.grupo_familiar.codigo})'
+                        }])
+                    ativo_atual.data_saida = hoje
+                    ativo_atual.audit_user_id = user.id_for_audit
+                    ativo_atual.save()
+
+                membro = GrupoFamiliarMembro(
+                    grupo_familiar=grupo,
+                    agregado=ag,
+                    data_entrada=hoje,
+                )
+                membro.audit_user_id = user.id_for_audit
+                membro.save()
+                criados.append(membro)
+
+        return criados
+
+    @classmethod
+    def remover_familia(cls, membro_id, data_saida, observacoes, user):
+        from datetime import date
+        from .models import GrupoFamiliarMembro
+
+        if not user.has_perms(PepPlusConfig.gql_mutation_manage_grupo_familiar_perms):
+            raise PermissionDenied("User does not have permission to manage family groups")
+
+        membro = GrupoFamiliarMembro.objects.filter(id=membro_id, validity_to__isnull=True).first()
+        if not membro:
+            raise ValidationError([{'message': 'Membro do grupo familiar não encontrado'}])
+
+        with transaction.atomic():
+            membro.data_saida = data_saida or date.today()
+            if observacoes is not None:
+                membro.observacoes = observacoes
+            membro.audit_user_id = user.id_for_audit
+            membro.save()
+            return membro
 
 
 class SessaoPEPService(BaseService):
@@ -872,6 +989,9 @@ class SessaoPEPService(BaseService):
             raise PermissionDenied("User does not have permission to create PEP sessions")
 
         tecnicos_ids = cls._get_tecnicos_ids(data)
+        numero_familias = data.get('numero_familias')
+        if numero_familias in (None, ''):
+            numero_familias = GrupoFamiliarMembroService.active_count(data['grupo_familia_id'])
 
         with transaction.atomic():
             sessao = SessaoPEP.objects.create(
@@ -886,7 +1006,7 @@ class SessaoPEPService(BaseService):
                 data_sessao=data['data_sessao'],
                 hora_sessao=data['hora_sessao'],
                 zona=data['zona'],
-                numero_familias=data['numero_familias'],
+                numero_familias=numero_familias,
                 grupo_familia_id=data['grupo_familia_id'],
                 tempo_deslocamento=data.get('tempo_deslocamento'),
                 feedback_documentacao=data['feedback_documentacao'],
@@ -1075,6 +1195,11 @@ class PresencaSessaoService(BaseService):
         if not user.has_perms(PepPlusConfig.gql_mutation_manage_presenca_sessao_perms):
             raise PermissionDenied("User does not have permission to create attendance records")
 
+        from .models import SessaoPEP
+        sessao_obj = SessaoPEP.objects.filter(id=data['sessao_id'], validity_to__isnull=True).first()
+        if sessao_obj:
+            GrupoFamiliarMembroService.check_familia_no_grupo(sessao_obj.grupo_familia_id, data['familia_id'])
+
         with transaction.atomic():
             presenca = PresencaSessao.objects.create(
                 sessao_id=data['sessao_id'],
@@ -1130,6 +1255,11 @@ class PresencaSessaoService(BaseService):
     def register_multiple_attendances(cls, sessao_id, familias_list, user):
         if not user.has_perms(PepPlusConfig.gql_mutation_manage_presenca_sessao_perms):
             raise PermissionDenied("User does not have permission to create attendance records")
+
+        from .models import SessaoPEP
+        sessao_obj = SessaoPEP.objects.filter(id=data['sessao_id'], validity_to__isnull=True).first()
+        if sessao_obj:
+            GrupoFamiliarMembroService.check_familia_no_grupo(sessao_obj.grupo_familia_id, data['familia_id'])
 
         with transaction.atomic():
             presencas = []
@@ -1237,6 +1367,8 @@ class PresencaSessaoService(BaseService):
 
                 if item_dict.get('estado') == 'ENCA' and not item_dict.get('tipo_encaminhamento_id'):
                     raise ValidationError([{'message': f'Família "{familia_label}": tipo_encaminhamento_id é obrigatório para estado ENCA.'}])
+
+                GrupoFamiliarMembroService.check_familia_no_grupo(sessao.grupo_familia_id, item_dict['familia_id'])
 
                 # Atualiza o registo existente para respeitar unique_together (sessao, familia_id)
                 presenca = PresencaSessao.objects.filter(
